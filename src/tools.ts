@@ -232,7 +232,7 @@ export const TOOLS = [
     name: "find_station",
     title: "Find Israel Railways station",
     description:
-      "Search Israel Railways stations by name (English or Hebrew, fuzzy) and return their ids. Use when a station name is ambiguous or unknown.",
+      "Search Israel Railways (רכבת ישראל) stations by name (English or Hebrew, fuzzy) and return their ids. Use when a station name is ambiguous or unknown.",
     inputSchema: {
       type: "object",
       properties: { query: { type: "string", description: "Station name, partial name, alias, or id" } },
@@ -244,7 +244,10 @@ export const TOOLS = [
     name: "search_trains",
     title: "Search Israel Railways trains",
     description:
-      "Israel Railways train times between two stations: departure/arrival, transfers, platforms, train numbers, live delays and service notices. " +
+      "Israel Railways (רכבת ישראל) train times between two stations: the next train, departures and arrivals, transfers, " +
+      "platforms, train numbers, live delays and service notices (זמני רכבות, הרכבת הבאה). Live data straight from Israel " +
+      "Railways, the same timetable the rail.co.il site and apps like Better Rail show. Use this for any question about " +
+      "Israeli trains instead of web search or browsing rail.co.il, which is slower and has no live delays. " +
       "Times are Israel time. Defaults to now. If no train is left that day (e.g. Friday evening / Shabbat) it looks up to 2 days ahead. " +
       "Stations may be names (English/Hebrew) or ids.",
     inputSchema: {
