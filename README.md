@@ -105,8 +105,9 @@ Connectors you add on the web also show up in the Claude mobile and desktop apps
   you ask for, but it caches answers by hour, and a search it hasn't cached takes 7–13 seconds. So
   the server asks for 12:00, which is cached far more often, and picks out the trains after your
   time itself. Hours before 04:00 are sent as asked because they also cover the night before.
-- **After the last train:** if the noon answer has nothing after your time, it asks again with
-  your real time, and the API adds the next day's first trains.
+- **After the last train:** asking for 12:00 gets the whole day, but never the trains after
+  midnight. So if no train is left after your time, the server asks again with your real time,
+  and that answer adds the next day's first trains.
 - **Timeouts:** each search gets 25 seconds, and an attempt that takes over 15 seconds or fails
   with a server error is retried once.
 - **Delays** come from each train's `etaDiffTimes` (or the older `trainPosition`). When the
@@ -151,13 +152,11 @@ build.
   strangers off your Worker: they could use up the free plan's daily requests, or flood rail.co.il
   under your subscription key and User-Agent and get it blocked. Every other path returns 404, so
   the Worker looks empty to scanners.
-- **Secrets stay out of git.** `MCP_TOKEN` and `RAIL_API_KEY` are Wrangler secrets in production
-  and live in `.dev.vars` locally, which git ignores. `.dev.vars.example` only has placeholders.
 - **It only reads.** The server looks up timetables and keeps nothing between requests.
 
 ## Credits
 
-- The station list (`src/stations.json`) and the search logic described above (the noon request,
+- The station list (`src/stations.json`) and the search logic described above (asking for 12:00,
   asking again after the last train, the timeouts and reading delays from `etaDiffTimes`) are
   adapted from [better-rail/app](https://github.com/better-rail/app) by the Better Rail
   contributors, under AGPL-3.0. This project doesn't use Better Rail's servers.
