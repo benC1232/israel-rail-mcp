@@ -1,6 +1,14 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { cacheFriendlyHour, delayMinutes, type Train } from "../src/rail.ts"
+import { cacheFriendlyHour, delayMinutes, parseHour, type Train } from "../src/rail.ts"
+
+test("parseHour normalizes valid times and rejects others", () => {
+  assert.equal(parseHour("9:05"), "09:05")
+  assert.equal(parseHour(" 23:59 "), "23:59")
+  assert.equal(parseHour("24:00"), undefined)
+  assert.equal(parseHour("12:60"), undefined)
+  assert.equal(parseHour("noon"), undefined)
+})
 
 test("cacheFriendlyHour asks at noon, except before 04:00", () => {
   assert.equal(cacheFriendlyHour("08:15"), "12:00")

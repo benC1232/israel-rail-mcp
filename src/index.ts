@@ -1,5 +1,6 @@
 // Stateless MCP server (Streamable HTTP, plain JSON responses, no sessions, no SSE) for Israel Railways train times.
-import { TOOLS, callTool } from "./tools"
+import { NAME, VERSION } from "./meta.ts"
+import { TOOLS, USE_INSTEAD_OF_BROWSING, callTool } from "./tools.ts"
 
 interface Env {
   MCP_TOKEN: string
@@ -7,17 +8,17 @@ interface Env {
 }
 
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
-const SERVER_INFO = { name: "israel-rail-mcp", title: "Israel Railways train times (unofficial)", version: "0.2.0" }
+const SERVER_INFO = { name: NAME, title: "Israel Railways train times (unofficial)", version: VERSION }
 const INSTRUCTIONS =
-  "Israel Railways (רכבת ישראל) timetables, live delays and platforms, straight from Israel Railways. For any question " +
-  "about Israeli trains, use these tools rather than web search or browsing rail.co.il. Use search_trains for trips " +
-  "(station names in English or Hebrew work), find_station when a name is unclear, train_stops for a specific train's " +
-  "stops. All times are Israel time."
+  `Israel Railways (רכבת ישראל) timetables, live delays and platforms, straight from Israel Railways. ${USE_INSTEAD_OF_BROWSING} ` +
+  "Use search_trains for trips (station names in English or Hebrew work), find_station when a name is unclear, " +
+  "train_stops for a specific train's stops. All times are Israel time."
 
 type RpcMessage = { jsonrpc?: string; id?: string | number | null; method?: unknown; params?: any }
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })
+const rpcResult = (id: RpcMessage["id"], result: object) => ({ jsonrpc: "2.0", id, result })
 const rpcError = (id: RpcMessage["id"], code: number, message: string) => ({
   jsonrpc: "2.0",
   id: id ?? null,
@@ -44,28 +45,24 @@ async function handle(msg: RpcMessage, env: Env, colo: string): Promise<object |
   switch (method) {
     case "initialize": {
       const asked = params?.protocolVersion
-      return {
-        jsonrpc: "2.0",
-        id,
-        result: {
-          protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
-          capabilities: { tools: { listChanged: false } },
-          serverInfo: SERVER_INFO,
-          instructions: INSTRUCTIONS,
-        },
-      }
+      return rpcResult(id, {
+        protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: SERVER_INFO,
+        instructions: INSTRUCTIONS,
+      })
     }
     case "ping":
-      return { jsonrpc: "2.0", id, result: {} }
+      return rpcResult(id, {})
     case "tools/list":
-      return { jsonrpc: "2.0", id, result: { tools: TOOLS } }
+      return rpcResult(id, { tools: TOOLS })
     case "tools/call": {
       const name = params?.name
       const args = params?.arguments && typeof params.arguments === "object" ? params.arguments : {}
       const started = Date.now()
       const result = await callTool(String(name), args, env.RAIL_API_KEY)
       console.log(JSON.stringify({ tool: name, ms: Date.now() - started, entryColo: colo, error: result?.isError ?? false }))
-      return result ? { jsonrpc: "2.0", id, result } : rpcError(id, -32602, `Unknown tool: ${name}`)
+      return result ? rpcResult(id, result) : rpcError(id, -32602, `Unknown tool: ${name}`)
     }
     default:
       return rpcError(id, -32601, `Method not found: ${method}`)

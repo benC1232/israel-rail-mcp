@@ -1,18 +1,19 @@
 // Israel Railways timetable API client. The search logic (cache-friendly hour, re-asking after the last train,
 // deadlines, delays from etaDiffTimes) is ported from better-rail/app apps/api/src/requests/rail-api.ts and
 // rail-delays.ts (AGPL-3.0).
+import { NAME, VERSION } from "./meta.ts"
 
 const RAIL_URL = "https://rail-api.rail.co.il/rjpa/api/v1/timetable/searchTrainForMobile"
 /** rail.co.il's Cloudflare WAF serves an HTML challenge to requests without a User-Agent. */
-export const USER_AGENT = "israel-rail-mcp/0.2 (unofficial MCP server on Cloudflare Workers)"
+const USER_AGENT = `${NAME}/${VERSION} (unofficial MCP server on Cloudflare Workers)`
 
 /** An uncached search takes 7–13 s out of the Tel Aviv stations, so one hung attempt can be retried within this. */
 const TOTAL_MS = 25_000
 const ATTEMPT_MS = 15_000
 
-export type ScheduleType = "ByDeparture" | "ByArrival"
+type ScheduleType = "ByDeparture" | "ByArrival"
 
-export type RouteStation = { stationId: number; arrivalTime: string; platform: number }
+type RouteStation = { stationId: number; arrivalTime: string; platform: number }
 export type Train = {
   trainNumber: number
   orignStation: number
@@ -26,27 +27,30 @@ export type Train = {
   etaDiffTimes?: { stationId: number; difMin: number }[] | null
   routeStations?: RouteStation[] | null
 }
-export type TravelMessage = { trainNumber?: string | null; title?: string | null; message?: string | null }
+type TravelMessage = { trainNumber?: string | null; title?: string | null; message?: string | null }
 export type Travel = { departureTime: string; arrivalTime: string; travelMessages?: TravelMessage[] | null; trains: Train[] }
 
 /** A failure worth showing to the user as is. */
 export class RailError extends Error {}
 
-const minutesOf = (hour: string) => {
-  const m = /^(\d{1,2}):(\d{2})$/.exec(hour)
-  return m ? Number(m[1]) * 60 + Number(m[2]) : undefined
+/** "H:MM" or "HH:MM" (24h) as "HH:MM", or undefined when it isn't a valid time. */
+export function parseHour(value: string): string | undefined {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(value.trim())
+  if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) return undefined
+  return `${m[1].padStart(2, "0")}:${m[2]}`
 }
 
-/**
- * The API lists the whole day whatever the hour, but caches by a coarse hour, so noon is far more often cached.
- * Hours before 04:00 also list the previous service night, so they are sent as asked.
- */
+/** The API lists the whole day whatever the hour, but caches by a coarse hour, so noon is far more often cached. */
+const CACHED_HOUR = "12:00"
+
+/** Hours before 04:00 also list the previous service night, so they are sent as asked. */
 export const cacheFriendlyHour = (hour: string) => {
-  const m = minutesOf(hour)
-  return m === undefined || m < 4 * 60 ? hour : "12:00"
+  const h = parseHour(hour)
+  return h === undefined || h < "04:00" ? hour : CACHED_HOUR
 }
 
 const colo = (res: Response) => res.headers.get("cf-ray")?.split("-")[1] ?? "?"
+const httpError = (status: number) => new RailError(`Israel Railways API error (HTTP ${status})`)
 
 async function post(body: object, key: string, deadline: number): Promise<Travel[]> {
   let last: unknown
@@ -77,7 +81,7 @@ async function post(body: object, key: string, deadline: number): Promise<Travel
     console.log(JSON.stringify({ rail: res.status, attempt, ms: Date.now() - started, railColo: colo(res), type }))
 
     if (res.status >= 500 && attempt === 0) {
-      last = new RailError(`Israel Railways API error (HTTP ${res.status})`)
+      last = httpError(res.status)
       continue
     }
     if (!type.includes("json") || /^\s*</.test(text)) {
@@ -88,7 +92,7 @@ async function post(body: object, key: string, deadline: number): Promise<Travel
     if (res.status === 401 || res.status === 403) {
       throw new RailError(`Israel Railways rejected the subscription key (HTTP ${res.status})`)
     }
-    if (!res.ok) throw new RailError(`Israel Railways API error (HTTP ${res.status})`)
+    if (!res.ok) throw httpError(res.status)
 
     const json = JSON.parse(text) as { result?: { travels?: Travel[] }; errorMessages?: unknown }
     const travels = json.result?.travels
@@ -102,15 +106,13 @@ async function post(body: object, key: string, deadline: number): Promise<Travel
   throw new RailError("Israel Railways didn't answer in time. Uncached searches can take ~15 s; try again.")
 }
 
-export type Search = {
+type Search = {
   from: number
   to: number
   date: string // YYYY-MM-DD
-  /** The asked time (HH:MM); trains before it are of no interest. */
-  hour: string
+  /** The asked time (HH:MM). Without one, the whole day is listed. */
+  hour?: string
   type: ScheduleType
-  /** Override the hour sent upstream (e.g. "12:00" to list a whole day from the cache). */
-  sendHour?: string
   /** Epoch ms by which the whole search must be done. */
   deadline?: number
 }
@@ -127,15 +129,15 @@ export async function searchTimetable(key: string, s: Search): Promise<Travel[]>
     scheduleType: s.type,
     languageId: "Hebrew",
   }
-  const sent = s.sendHour ?? cacheFriendlyHour(s.hour)
+  const sent = s.hour ? cacheFriendlyHour(s.hour) : CACHED_HOUR
   let travels = await post({ ...base, hour: sent }, key, deadline)
 
   // Asked after the day's last train, the API adds the next day's trains, which the noon answer lacks.
-  const asked = `${s.date}T${s.hour.padStart(5, "0")}:00`
+  const hour = s.hour
   const field = s.type === "ByArrival" ? "arrivalTime" : "departureTime"
-  if (sent !== s.hour && cacheFriendlyHour(s.hour) !== s.hour && !travels.some((t) => t[field] >= asked)) {
+  if (hour && sent !== hour && !travels.some((t) => t[field] >= `${s.date}T${hour}:00`)) {
     // The first answer still lists the asked day, so keep it if the second request fails.
-    travels = await post({ ...base, hour: s.hour }, key, deadline).catch(() => travels)
+    travels = await post({ ...base, hour }, key, deadline).catch(() => travels)
   }
   return travels
 }

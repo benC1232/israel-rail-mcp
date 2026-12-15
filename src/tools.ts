@@ -1,6 +1,6 @@
 import Fuse from "fuse.js"
-import stationsData from "./stations.json"
-import { RailError, delayMinutes, searchTimetable, type Train, type Travel } from "./rail"
+import stationsData from "./stations.json" with { type: "json" }
+import { RailError, delayMinutes, parseHour, searchTimetable, type Train, type Travel } from "./rail.ts"
 
 type Station = { id: number; he: string; en: string; alias?: string[] }
 type Lang = "en" | "he"
@@ -69,14 +69,17 @@ function israelNow() {
   return { date: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}` }
 }
 
+/** A YYYY-MM-DD date as a Date at noon UTC, safe from time-zone shifts when doing date arithmetic. */
+const dateAt = (date: string) => new Date(`${date}T12:00:00Z`)
+
 const addDays = (date: string, n: number) => {
-  const d = new Date(`${date}T12:00:00Z`)
+  const d = dateAt(date)
   d.setUTCDate(d.getUTCDate() + n)
   return d.toISOString().slice(0, 10)
 }
 
 const dayLabel = (date: string, lang: Lang) =>
-  new Date(`${date}T12:00:00Z`).toLocaleDateString(lang === "he" ? "he-IL" : "en-GB", {
+  dateAt(date).toLocaleDateString(lang === "he" ? "he-IL" : "en-GB", {
     weekday: "short",
     day: "numeric",
     month: "short",
@@ -96,9 +99,9 @@ function parseDate(value: unknown, today: string): string {
 
 function parseTime(value: unknown): string | undefined {
   if (value === undefined || value === null || value === "") return undefined
-  const m = /^(\d{1,2}):(\d{2})$/.exec(String(value).trim())
-  if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) throw new UserError(`Invalid time "${value}"; use HH:MM (24h)`)
-  return `${m[1].padStart(2, "0")}:${m[2]}`
+  const hour = parseHour(String(value))
+  if (!hour) throw new UserError(`Invalid time "${value}"; use HH:MM (24h)`)
+  return hour
 }
 
 const hhmm = (iso: string) => iso.slice(11, 16)
@@ -170,8 +173,10 @@ const pl = (n: number | undefined, lang: Lang) => (n ? ` (${T[lang].pl} ${n})` :
 function legLine(train: Train, lang: Lang) {
   const t = T[lang]
   const d = delayMinutes(train)
-  const dep = d ? `${hhmm(train.departureTime)} (→${addMinutes(train.departureTime, d)})` : hhmm(train.departureTime)
-  const arr = d ? `${hhmm(train.arrivalTime)} (→${addMinutes(train.arrivalTime, d)})` : hhmm(train.arrivalTime)
+  /** The scheduled time, and the expected one when the train is late or early. */
+  const at = (iso: string) => (d ? `${hhmm(iso)} (→${addMinutes(iso, d)})` : hhmm(iso))
+  const dep = at(train.departureTime)
+  const arr = at(train.arrivalTime)
   const extras = [
     `${t.train} ${train.trainNumber}`,
     delayText(train, lang),
@@ -221,6 +226,16 @@ function formatTravels(travels: Travel[], askedDate: string, lang: Lang): string
 
 // ---------- Tools ----------
 
+/** Why Claude should call these tools; sent in both the search_trains description and the server instructions. */
+export const USE_INSTEAD_OF_BROWSING =
+  "For any question about Israeli trains, use these tools instead of web search or browsing rail.co.il, " +
+  "which is slower and has no live delays."
+
+const DEFAULT_LIMIT = 5
+const MAX_LIMIT = 15
+
+const dateProp = { type: "string", description: "YYYY-MM-DD, 'today' or 'tomorrow' (Israel date). Default today." }
+
 const languageProp = {
   type: "string",
   enum: ["en", "he"],
@@ -246,8 +261,7 @@ export const TOOLS = [
     description:
       "Israel Railways (רכבת ישראל) train times between two stations: the next train, departures and arrivals, transfers, " +
       "platforms, train numbers, live delays and service notices (זמני רכבות, הרכבת הבאה). Live data straight from Israel " +
-      "Railways, the same timetable the rail.co.il site and apps like Better Rail show. Use this for any question about " +
-      "Israeli trains instead of web search or browsing rail.co.il, which is slower and has no live delays. " +
+      `Railways, the same timetable the rail.co.il site and apps like Better Rail show. ${USE_INSTEAD_OF_BROWSING} ` +
       "Times are Israel time. Defaults to now. If no train is left that day (e.g. Friday evening / Shabbat) it looks up to 2 days ahead. " +
       "Stations may be names (English/Hebrew) or ids.",
     inputSchema: {
@@ -255,10 +269,10 @@ export const TOOLS = [
       properties: {
         from: { type: "string", description: "Origin station name or id" },
         to: { type: "string", description: "Destination station name or id" },
-        date: { type: "string", description: "YYYY-MM-DD, 'today' or 'tomorrow' (Israel date). Default today." },
+        date: dateProp,
         time: { type: "string", description: "HH:MM, 24h Israel time. Default: now (today) or start of day." },
         arrive_by: { type: "boolean", description: "Treat time as the latest arrival time instead of earliest departure" },
-        limit: { type: "integer", minimum: 1, maximum: 15, description: "Number of options (default 5)" },
+        limit: { type: "integer", minimum: 1, maximum: MAX_LIMIT, description: `Number of options (default ${DEFAULT_LIMIT})` },
         language: languageProp,
       },
       required: ["from", "to"],
@@ -276,7 +290,7 @@ export const TOOLS = [
         from: { type: "string", description: "Boarding station name or id (as in the search)" },
         to: { type: "string", description: "Destination station name or id (as in the search)" },
         train_number: { type: "integer", description: "Train number" },
-        date: { type: "string", description: "YYYY-MM-DD, 'today' or 'tomorrow'. Default today." },
+        date: dateProp,
         language: languageProp,
       },
       required: ["from", "to", "train_number"],
@@ -288,17 +302,21 @@ export const TOOLS = [
 /** Whole tool call budget: up to three day lookups, each bounded by its own 25 s. */
 const TOOL_BUDGET_MS = 50_000
 
-async function searchTrains(args: Record<string, unknown>, key: string): Promise<string> {
+/** What both trip tools start from: the language, the two stations, now, and the asked date. */
+function tripArgs(args: Record<string, unknown>) {
   const lang = pickLang(args, args.from, args.to)
-  const t = T[lang]
   const from = resolveStation(args.from, "from")
   const to = resolveStation(args.to, "to")
   if (from.id === to.id) throw new UserError("Origin and destination are the same station")
   const now = israelNow()
-  const date = parseDate(args.date, now.date)
+  return { lang, t: T[lang], from, to, now, date: parseDate(args.date, now.date) }
+}
+
+async function searchTrains(args: Record<string, unknown>, key: string): Promise<string> {
+  const { lang, t, from, to, now, date } = tripArgs(args)
   const asked = parseTime(args.time)
   const arriveBy = args.arrive_by === true
-  const limit = Math.min(Math.max(Math.trunc(Number(args.limit) || 5), 1), 15)
+  const limit = Math.min(Math.max(Math.trunc(Number(args.limit) || DEFAULT_LIMIT), 1), MAX_LIMIT)
   const deadline = Date.now() + TOOL_BUDGET_MS
   const time = asked ?? (date === now.date && !arriveBy ? now.time : undefined)
 
@@ -313,17 +331,10 @@ async function searchTrains(args: Record<string, unknown>, key: string): Promise
   } else {
     for (let day = 0; day <= 2 && !picks.length; day++) {
       const d = addDays(date, day)
-      const hour = day === 0 && time ? time : "00:00"
-      const travels = await searchTimetable(key, {
-        from: from.id,
-        to: to.id,
-        date: d,
-        hour,
-        type: "ByDeparture",
-        sendHour: hour === "00:00" ? "12:00" : undefined,
-        deadline,
-      })
-      picks = travels.filter((tr) => tr.departureTime >= `${d}T${hour}:00`).slice(0, limit)
+      // The asked time on the first day; the whole day after that.
+      const hour = day === 0 ? time : undefined
+      const travels = await searchTimetable(key, { from: from.id, to: to.id, date: d, hour, type: "ByDeparture", deadline })
+      picks = travels.filter((tr) => tr.departureTime >= (hour ? `${d}T${hour}:00` : d)).slice(0, limit)
     }
     header = `${t.departing} ${time ?? "00:00"}, ${dayLabel(date, lang)}`
     if (!picks.length) header += `\n${t.none}`
@@ -338,22 +349,10 @@ async function searchTrains(args: Record<string, unknown>, key: string): Promise
 }
 
 async function trainStops(args: Record<string, unknown>, key: string): Promise<string> {
-  const lang = pickLang(args, args.from, args.to)
-  const t = T[lang]
-  const from = resolveStation(args.from, "from")
-  const to = resolveStation(args.to, "to")
+  const { lang, t, from, to, date } = tripArgs(args)
   const number = Number(args.train_number)
   if (!Number.isInteger(number) || number <= 0) throw new UserError("train_number must be a positive integer")
-  const now = israelNow()
-  const date = parseDate(args.date, now.date)
-  const travels = await searchTimetable(key, {
-    from: from.id,
-    to: to.id,
-    date,
-    hour: "00:00",
-    type: "ByDeparture",
-    sendHour: "12:00",
-  })
+  const travels = await searchTimetable(key, { from: from.id, to: to.id, date, type: "ByDeparture" })
   const train = travels
     .flatMap((tr) => tr.trains)
     .find((x) => x.trainNumber === number && x.departureTime.startsWith(date))
@@ -372,15 +371,11 @@ async function trainStops(args: Record<string, unknown>, key: string): Promise<s
     "",
   ]
   for (const stop of run) {
-    const mark =
-      stop.stationId === train.orignStation ? `  ← ${t.board}` : stop.stationId === train.destinationStation ? `  ← ${t.alight}` : ""
-    const time = stop.stationId === train.orignStation ? hhmm(train.departureTime) : stop.arrivalTime
-    const platform =
-      stop.stationId === train.orignStation
-        ? train.originPlatform
-        : stop.stationId === train.destinationStation
-          ? train.destPlatform
-          : stop.platform
+    const boards = stop.stationId === train.orignStation
+    const alights = stop.stationId === train.destinationStation
+    const time = boards ? hhmm(train.departureTime) : stop.arrivalTime
+    const platform = boards ? train.originPlatform : alights ? train.destPlatform : stop.platform
+    const mark = boards ? `  ← ${t.board}` : alights ? `  ← ${t.alight}` : ""
     lines.push(`${time}  ${name(stop.stationId, lang)}${pl(platform, lang)}${mark}`)
   }
   if (!run.length) lines.push(legLine(train, lang))
