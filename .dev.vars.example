@@ -1,0 +1,4 @@
+# Copy to .dev.vars for `npm run dev`. Never commit .dev.vars.
+MCP_TOKEN=dev-token
+# Israel Railways API subscription key (Ocp-Apim-Subscription-Key). See README.
+RAIL_API_KEY=your-rail-api-key

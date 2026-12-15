@@ -1,0 +1,8 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "israel-rail-mcp",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "observability": { "enabled": true }
+  // Secrets (never in this file): MCP_TOKEN, RAIL_API_KEY. See README.
+}
