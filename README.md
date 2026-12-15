@@ -77,14 +77,28 @@ curl -s localhost:8787/mcp/dev-token -H 'Content-Type: application/json' -d \
 ### 4. Deploy
 
 ```sh
+./deploy.sh
+```
+
+The script checks your Node version, runs the typecheck and tests, logs you in to Cloudflare if
+needed and deploys. The first time, it also creates the token and sets both secrets, taking
+`RAIL_API_KEY` from `.dev.vars` or asking for it. Every run prints your connector URL and tests
+the live Worker, including whether Israel Railways blocks it (see
+[below](#if-israel-railways-blocks-the-worker)).
+
+Cloudflare can't show a secret back, so the script keeps the token it creates in `.mcp-token`,
+which git ignores. Use `./deploy.sh --new-token` to replace the token, or if you set it some
+other way and this machine doesn't have it.
+
+To do it by hand instead:
+
+```sh
 npx wrangler login
 openssl rand -hex 24              # your token: copy it, you'll need it for the URL
 npx wrangler secret put MCP_TOKEN
 npx wrangler secret put RAIL_API_KEY
 npx wrangler deploy
 ```
-
-Wrangler prints the Worker's address, `https://israel-rail-mcp.<your-subdomain>.workers.dev`.
 
 ### 5. Add it to Claude
 

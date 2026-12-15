@@ -8,7 +8,7 @@
   "engines": { "node": ">=20" },
   "scripts": {
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
+    "deploy": "./deploy.sh",
     "typecheck": "tsc --noEmit",
     "test": "node --test \"tests/*.test.ts\"",
     "diagram": "node scripts/render-diagram.mjs"
