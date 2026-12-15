@@ -1,0 +1,51 @@
+@startuml architecture
+title israel-rail-mcp — from Claude to Israel Railways
+skinparam componentStyle rectangle
+skinparam shadowing false
+skinparam defaultFontName Segoe UI
+left to right direction
+
+actor "You\n(Claude app or claude.ai)" as user
+
+cloud "Anthropic" {
+  component "Claude\ncustom connector\n(MCP client)" as claude
+}
+
+package "Cloudflare Worker (free plan, stateless)" {
+  component "POST /mcp/<MCP_TOKEN>\nJSON-RPC, plain JSON\nwrong path → 404" as endpoint
+
+  package "MCP methods" {
+    component "initialize" as init
+    component "ping" as ping
+    component "tools/list" as list
+    component "tools/call" as call
+  }
+
+  package "Tools" {
+    component "search_trains\nfrom, to, date, time,\narrive_by, limit, language" as search
+    component "train_stops\nfrom, to, train_number,\ndate, language" as stops
+    component "find_station\nquery" as find
+  }
+
+  file "stations.json\n69 stations, EN/HE + aliases\n(fuzzy match, fuse.js)" as stations
+}
+
+cloud "Israel Railways" {
+  component "rail-api.rail.co.il\nPOST /rjpa/api/v1/timetable/\nsearchTrainForMobile\n(Ocp-Apim-Subscription-Key)" as rail
+}
+
+user --> claude : asks in English or Hebrew
+claude --> endpoint : HTTPS
+endpoint --> init
+endpoint --> ping
+endpoint --> list
+endpoint --> call
+call --> search
+call --> stops
+call --> find
+search ..> stations : resolve names
+stops ..> stations : resolve names
+find ..> stations
+search --> rail : whole day at 12:00,\nreal hour after the last train
+stops --> rail : whole day at 12:00
+@enduml

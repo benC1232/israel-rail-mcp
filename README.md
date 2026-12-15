@@ -98,6 +98,11 @@ Connectors you add on the web also show up in the Claude mobile and desktop apps
 
 ## How it works
 
+![From Claude to the Worker's MCP methods and tools, and on to the Israel Railways API](docs/architecture.svg)
+
+The diagram's source is [`docs/architecture.puml`](docs/architecture.puml). After editing it,
+render it again with `plantuml -tsvg docs/architecture.puml`.
+
 - **MCP over plain HTTP:** each request is a `POST /mcp/<token>` with a JSON-RPC message (or a
   batch) and gets a JSON reply. There are no sessions, no event stream and no storage, so it fits
   the free plan. Any other path gets a 404.
