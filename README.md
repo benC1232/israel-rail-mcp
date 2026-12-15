@@ -101,7 +101,8 @@ Connectors you add on the web also show up in the Claude mobile and desktop apps
 ![From Claude to the Worker's MCP methods and tools, and on to the Israel Railways API](docs/architecture.svg)
 
 The diagram's source is [`docs/architecture.puml`](docs/architecture.puml). After editing it,
-render it again with `plantuml -tsvg docs/architecture.puml`.
+render it again with `npm run diagram`. This needs [PlantUML](https://plantuml.com) and gives the
+SVG a white background, which PlantUML's own SVG output leaves out.
 
 - **MCP over plain HTTP:** each request is a `POST /mcp/<token>` with a JSON-RPC message (or a
   batch) and gets a JSON reply. There are no sessions, no event stream and no storage, so it fits
