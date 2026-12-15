@@ -1,51 +1,132 @@
 @startuml architecture
-title israel-rail-mcp — from Claude to Israel Railways
-skinparam componentStyle rectangle
+' How a question in Claude reaches Israel Railways and comes back as train times.
+' Render: plantuml -tsvg docs/architecture.puml
+'
+' PlantUML 1.2020 leaves the SVG background transparent whatever backgroundColor says,
+' so the whole diagram sits in a white "canvas" box, which also carries the title.
+
+!function $dim($text)
+!return "<size:12><color:#64748B>" + $text + "</color></size>"
+!endfunction
+
+' ---------- look ----------
+skinparam backgroundColor white
 skinparam shadowing false
-skinparam defaultFontName Segoe UI
-left to right direction
+' The list ends in sans-serif so the SVG keeps a sans font where Segoe UI is missing.
+skinparam defaultFontName Segoe UI, Helvetica, Arial, sans-serif
+skinparam defaultFontSize 14
+skinparam defaultFontColor #1E293B
+skinparam roundCorner 14
+skinparam PackageTitleAlignment left
+skinparam nodesep 34
+skinparam ranksep 46
+hide stereotype
 
-actor "You\n(Claude app or claude.ai)" as user
+skinparam ArrowColor #475569
+skinparam ArrowFontColor #475569
+skinparam ArrowFontSize 12
+skinparam ArrowThickness 1.4
 
-cloud "Anthropic" {
-  component "Claude\ncustom connector\n(MCP client)" as claude
+skinparam actor {
+  BorderColor #475569
+  BackgroundColor #E2E8F0
+}
+skinparam file {
+  BackgroundColor #FFFFFF
+  BorderColor #6C8FD9
+  BorderThickness 1.4
+}
+skinparam rectangle {
+  BackgroundColor #FFFFFF
+  BorderThickness 1.4
+}
+skinparam rectangle<<canvas>> {
+  BorderColor #FFFFFF
+  FontColor #0F172A
+  FontSize 20
+  FontStyle plain
 }
 
-package "Cloudflare Worker (free plan, stateless)" {
-  component "POST /mcp/<MCP_TOKEN>\nJSON-RPC, plain JSON\nwrong path → 404" as endpoint
+' Anthropic (clay) and Israel Railways (green) are single cards;
+' the Cloudflare Worker (blue) is opened up.
+skinparam rectangle<<anthropic>> {
+  BackgroundColor #FDF4EF
+  BorderColor #D97757
+  BorderThickness 1.6
+}
+skinparam rectangle<<rail>> {
+  BackgroundColor #F0F8F4
+  BorderColor #4E9F76
+  BorderThickness 1.6
+}
+skinparam rectangle<<worker>> {
+  BackgroundColor #F4F7FC
+  BorderColor #6C8FD9
+  BorderThickness 1.6
+  FontColor #2C5AA0
+  FontSize 15
+  FontStyle plain
+}
+skinparam rectangle<<group>> {
+  BorderColor #C3D3EF
+  BorderThickness 1.2
+  FontColor #2C5AA0
+  FontSize 13
+  FontStyle plain
+}
+skinparam rectangle<<step>> {
+  BorderColor #6C8FD9
+}
+skinparam rectangle<<muted>> {
+  BorderColor #C3D3EF
+  BorderThickness 1.2
+  FontColor #64748B
+}
+skinparam rectangle<<highlight>> {
+  BackgroundColor #E8EFFC
+  BorderColor #2C5AA0
+  BorderThickness 1.6
+  FontColor #1E3A70
+}
 
-  package "MCP methods" {
-    component "initialize" as init
-    component "ping" as ping
-    component "tools/list" as list
-    component "tools/call" as call
+' ---------- diagram ----------
+rectangle "  <b>israel-rail-mcp</b>  <size:15><color:#64748B>from Claude to Israel Railways</color></size>" <<canvas>> as canvas {
+
+  actor "You\n$dim("Claude app or claude.ai")" as user
+
+  rectangle "<size:15><color:#B5532D><b>Anthropic</b></color></size>\n<b>Claude</b>\n$dim("custom connector (MCP client)")" <<anthropic>> as claude
+
+  rectangle "  <b>Cloudflare Worker</b>  $dim("free plan · stateless")" <<worker>> as worker {
+
+    ' Declared first, stations.json lands on the right, where its arrow crosses nothing.
+    file "<b>stations.json</b>\n$dim("69 stations, English/Hebrew + aliases")\n$dim("fuzzy match (fuse.js)")" as stations
+
+    rectangle "<b>POST /mcp/<MCP_TOKEN></b>\n$dim("JSON-RPC in, plain JSON out")\n$dim("no sessions, no SSE, no storage")\n$dim("notifications → 202 · other paths → 404")" <<step>> as endpoint
+
+    rectangle "  <b>MCP methods</b>" <<group>> as methods {
+      rectangle "initialize · ping · tools/list" <<muted>> as other
+      rectangle "<b>tools/call</b>" <<highlight>> as call
+    }
+
+    rectangle "  <b>Tools</b>" <<group>> as tools {
+      rectangle "<b>find_station</b>\n$dim("query")\n$dim("local only, no API call")" <<step>> as find
+      rectangle "<b>train_stops</b>\n$dim("from, to, train_number")\n$dim("date?, language?")" <<step>> as stops
+      rectangle "<b>search_trains</b>\n$dim("from, to, date?, time?, arrive_by?")\n$dim("limit? (1–15), language? (en/he)")" <<step>> as search
+    }
   }
 
-  package "Tools" {
-    component "search_trains\nfrom, to, date, time,\narrive_by, limit, language" as search
-    component "train_stops\nfrom, to, train_number,\ndate, language" as stops
-    component "find_station\nquery" as find
-  }
-
-  file "stations.json\n69 stations, EN/HE + aliases\n(fuzzy match, fuse.js)" as stations
+  rectangle "<size:15><color:#23704D><b>Israel Railways</b></color></size>\n<b>rail-api.rail.co.il</b>\n$dim("POST /rjpa/api/v1/timetable/searchTrainForMobile")\n$dim("Ocp-Apim-Subscription-Key: RAIL_API_KEY")" <<rail>> as rail
 }
 
-cloud "Israel Railways" {
-  component "rail-api.rail.co.il\nPOST /rjpa/api/v1/timetable/\nsearchTrainForMobile\n(Ocp-Apim-Subscription-Key)" as rail
-}
-
-user --> claude : asks in English or Hebrew
-claude --> endpoint : HTTPS
-endpoint --> init
-endpoint --> ping
-endpoint --> list
+user -right-> claude : asks in English\nor Hebrew
+claude --> endpoint : <U+00A0><U+00A0>HTTPS
+endpoint -[#94A3B8]-> other
 endpoint --> call
-call --> search
-call --> stops
 call --> find
-search ..> stations : resolve names
-stops ..> stations : resolve names
-find ..> stations
-search --> rail : whole day at 12:00,\nreal hour after the last train
-stops --> rail : whole day at 12:00
+call --> stops
+call --> search
+' All three tools look up station names; a label at the arrowhead stays inside the Worker box.
+stations "resolve station names" <.[#64748B]. tools
+stops --> rail : asks for 12:00 (whole day)
+search --> rail : asks for 12:00 (whole day),\nagain for your time if no train is left
 @enduml
