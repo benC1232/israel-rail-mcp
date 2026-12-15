@@ -19,11 +19,7 @@ list and parts of the search logic come from (see [Credits](#credits)).
 - **Live delays:** a running train shows how late it is and its adjusted times.
 - **Service notices:** Israel Railways' messages about the trains shown, such as station entrances
   or works.
-- **Looks ahead:** if no train is left that day, like on Friday evening, it shows the next ones, up
-  to 2 days ahead.
 - **Train stops:** every stop of one train, marking where to board and where to get off.
-- **Station names in English or Hebrew,** with typos and nicknames (`ארלוזרוב`, `נתבג`).
-- **Hebrew answers** when you ask in Hebrew.
 
 ## Tools
 
